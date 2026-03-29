@@ -5,20 +5,42 @@ import (
 	"io"
 
 	"github.com/EternityPrince/hgx/internal/domain"
+	"github.com/EternityPrince/hgx/internal/output"
+	"github.com/EternityPrince/hgx/internal/problem"
+	"github.com/EternityPrince/hgx/internal/transport/httpclient"
+	"github.com/EternityPrince/hgx/internal/transport/listenx"
+	"github.com/EternityPrince/hgx/internal/transport/tcpx"
+	"github.com/EternityPrince/hgx/internal/validate"
 )
 
-func Run(cmd domain.Command, out io.Writer) error {
+func Run(cmd domain.Command, stdin io.Reader, out io.Writer) error {
+	if err := validate.Command(cmd); err != nil {
+		return err
+	}
+
 	switch c := cmd.(type) {
 	case domain.HTTPCommand:
-		_, err := fmt.Fprintf(out, "http command parsed: method=%s url=%s\n", c.Method, c.URL)
-		return err
+		result, err := httpclient.Execute(c, stdin)
+		if err != nil {
+			return err
+		}
+		return output.WriteHTTPResult(out, result, c.Output, c.TLS.ShowTLS)
+
 	case domain.TCPCommand:
-		_, err := fmt.Fprintf(out, "tcp command parsed: address=%s\n", c.Address)
-		return err
+		result, err := tcpx.Execute(c, stdin)
+		if err != nil {
+			return err
+		}
+		return output.WriteTCPResult(out, result, c.Output, c.TLS.ShowTLS)
+
 	case domain.ListenCommand:
-		_, err := fmt.Fprintf(out, "listen command parsed: bind=%s\n", c.BindAddress)
-		return err
+		result, err := listenx.Execute(c, stdin)
+		if err != nil {
+			return err
+		}
+		return output.WriteListenResult(out, result, c.Output)
+
 	default:
-		return fmt.Errorf("unsupported command type %T", cmd)
+		return problem.Validation(fmt.Sprintf("unsupported command type %T", cmd))
 	}
 }

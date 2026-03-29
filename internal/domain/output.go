@@ -8,9 +8,12 @@ const (
 )
 
 type OutputOptions struct {
-	Format      OutputFormat
-	OutputFile  string
-	Verbose     bool
-	Pretty      bool
-	IncludeMeta bool
+	Format       OutputFormat
+	OutputFile   string
+	Verbose      bool
+	Pretty       bool
+	Hex          bool
+	IncludeMeta  bool
+	DumpRequest  bool
+	DumpResponse bool
 }
