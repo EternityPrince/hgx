@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"errors"
+	"flag"
 	"fmt"
 	"strings"
 	"time"
@@ -88,6 +90,9 @@ func parseHTTP(args []string) (domain.Command, error) {
 	fs.BoolVar(&verbose, "verbose", false, "Verbose output")
 
 	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil, &HelpError{Text: httpHelp()}
+		}
 		return nil, err
 	}
 

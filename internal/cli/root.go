@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/EternityPrince/hgx/internal/domain"
 	"github.com/EternityPrince/hgx/internal/problem"
@@ -10,6 +11,22 @@ import (
 func Parse(args []string) (domain.Command, error) {
 	if len(args) == 0 {
 		return nil, problem.Input("usage: hgx <http|tcp|listen>")
+	}
+
+	first := strings.ToLower(strings.TrimSpace(args[0]))
+	switch first {
+	case "-h", "--help":
+		return nil, &HelpError{Text: rootHelp()}
+	case "help":
+		topic := ""
+		if len(args) > 1 {
+			topic = args[1]
+		}
+		text, err := helpForTopic(topic)
+		if err != nil {
+			return nil, problem.Input(err.Error())
+		}
+		return nil, &HelpError{Text: text}
 	}
 
 	switch args[0] {
@@ -27,6 +44,9 @@ func Parse(args []string) (domain.Command, error) {
 func wrapParseError(cmd domain.Command, err error) (domain.Command, error) {
 	if err == nil {
 		return cmd, nil
+	}
+	if IsHelp(err) {
+		return nil, err
 	}
 	if problem.KindOf(err) != "" {
 		return nil, err
