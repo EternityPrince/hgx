@@ -20,7 +20,7 @@ func TestWriteListenResultTextOutput(t *testing.T) {
 		Pretty:      true,
 		Verbose:     true,
 		IncludeMeta: true,
-	})
+	}, false)
 	if err != nil {
 		t.Fatalf("WriteListenResult returned error: %v", err)
 	}
@@ -54,7 +54,7 @@ func TestWriteListenResultHexOutput(t *testing.T) {
 		Format: domain.OutputFormatText,
 		Pretty: true,
 		Hex:    true,
-	})
+	}, false)
 	if err != nil {
 		t.Fatalf("WriteListenResult returned error: %v", err)
 	}
@@ -73,12 +73,17 @@ func TestWriteListenResultJSONOutput(t *testing.T) {
 		Pretty:      true,
 		Hex:         true,
 		IncludeMeta: true,
-	})
+	}, false)
 	if err != nil {
 		t.Fatalf("WriteListenResult returned error: %v", err)
 	}
 
 	var payload struct {
+		Schema struct {
+			Name    string `json:"name"`
+			Version string `json:"version"`
+		} `json:"schema"`
+		Mode         string `json:"mode"`
 		LocalAddress string `json:"local_address"`
 		Connections  []struct {
 			Index         int    `json:"index"`
@@ -109,6 +114,9 @@ func TestWriteListenResultJSONOutput(t *testing.T) {
 	if payload.LocalAddress != "127.0.0.1:7000" {
 		t.Fatalf("LocalAddress = %q, want %q", payload.LocalAddress, "127.0.0.1:7000")
 	}
+	if payload.Schema.Name != jsonSchemaName || payload.Schema.Version != jsonSchemaVersion || payload.Mode != "listen" {
+		t.Fatalf("schema envelope = %#v / %q, want %q %q listen", payload.Schema, payload.Mode, jsonSchemaName, jsonSchemaVersion)
+	}
 	if len(payload.Connections) != 2 {
 		t.Fatalf("len(Connections) = %d, want 2", len(payload.Connections))
 	}
@@ -134,7 +142,7 @@ func TestWriteListenResultToFile(t *testing.T) {
 		Format:     domain.OutputFormatText,
 		OutputFile: tempFile,
 		Pretty:     false,
-	})
+	}, false)
 	if err != nil {
 		t.Fatalf("WriteListenResult returned error: %v", err)
 	}

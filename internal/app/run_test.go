@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -59,6 +60,7 @@ func TestRunTCPWritesOutput(t *testing.T) {
 	err = Run(domain.TCPCommand{
 		Address:        listener.Addr().String(),
 		Input:          domain.BodyInput{Kind: domain.BodyInputString, Value: "ping"},
+		HalfClose:      true,
 		ConnectTimeout: time.Second,
 		ReadTimeout:    time.Second,
 		WriteTimeout:   time.Second,
@@ -79,25 +81,57 @@ func TestRunTCPWritesOutput(t *testing.T) {
 	}
 }
 
-func TestRunReturnsNotImplementedForTCPInteractive(t *testing.T) {
-	err := Run(domain.TCPCommand{
-		Address:        "localhost:9000",
+func TestRunTCPInteractiveWritesBufferedOutput(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("Listen returned error: %v", err)
+	}
+	defer listener.Close()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+
+		buf := make([]byte, 4)
+		if _, err := io.ReadFull(conn, buf); err != nil {
+			t.Errorf("ReadFull returned error: %v", err)
+			return
+		}
+		if string(buf) != "ping" {
+			t.Errorf("server received %q, want %q", string(buf), "ping")
+			return
+		}
+		_, _ = conn.Write([]byte("pong"))
+	}()
+
+	var out bytes.Buffer
+	err = Run(domain.TCPCommand{
+		Address:        listener.Addr().String(),
 		Input:          domain.BodyInput{Kind: domain.BodyInputNone},
 		Interactive:    true,
 		ConnectTimeout: time.Second,
 		ReadTimeout:    time.Second,
 		WriteTimeout:   time.Second,
-	}, bytes.NewReader(nil), &bytes.Buffer{})
-	if err == nil {
-		t.Fatal("Run succeeded, want error")
+		Output: domain.OutputOptions{
+			Format: domain.OutputFormatText,
+			Pretty: false,
+		},
+	}, bytes.NewBufferString("ping"), &out)
+	if err != nil {
+		t.Fatalf("Run returned error: %v", err)
 	}
 
-	want := "not implemented: tcp interactive mode is not implemented yet"
-	if err.Error() != want {
-		t.Fatalf("error = %q, want %q", err.Error(), want)
-	}
-	if problem.KindOf(err) != problem.KindNotImplemented {
-		t.Fatalf("KindOf(err) = %q, want %q", problem.KindOf(err), problem.KindNotImplemented)
+	<-done
+
+	got := out.String()
+	if !strings.Contains(got, "Sent (4 bytes)") || !strings.Contains(got, "Received (4 bytes)") || !strings.Contains(got, "pong") {
+		t.Fatalf("output = %q, want interactive sent/received sections with pong", got)
 	}
 }
 
@@ -156,6 +190,71 @@ func TestRunListenWritesOutput(t *testing.T) {
 	got := out.String()
 	if !strings.Contains(got, "Connection #1") || !strings.Contains(got, "Received (4 bytes)") || !strings.Contains(got, "Responded (4 bytes)") {
 		t.Fatalf("output = %q, want connection details with response", got)
+	}
+}
+
+func TestRunTCPStreamJSONOutput(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("Listen returned error: %v", err)
+	}
+	defer listener.Close()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+
+		data, err := io.ReadAll(conn)
+		if err != nil {
+			t.Errorf("ReadAll returned error: %v", err)
+			return
+		}
+		if string(data) != "ping" {
+			t.Errorf("server received %q, want %q", string(data), "ping")
+			return
+		}
+		_, _ = conn.Write([]byte("pong"))
+	}()
+
+	var out bytes.Buffer
+	err = Run(domain.TCPCommand{
+		Address:        listener.Addr().String(),
+		Input:          domain.BodyInput{Kind: domain.BodyInputString, Value: "ping"},
+		HalfClose:      true,
+		ConnectTimeout: time.Second,
+		ReadTimeout:    time.Second,
+		WriteTimeout:   time.Second,
+		Output: domain.OutputOptions{
+			Format: domain.OutputFormatJSON,
+			Stream: true,
+		},
+	}, bytes.NewReader(nil), &out)
+	if err != nil {
+		t.Fatalf("Run returned error: %v", err)
+	}
+
+	<-done
+
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 4 {
+		t.Fatalf("len(lines) = %d, want 4; output = %q", len(lines), out.String())
+	}
+
+	var payload struct {
+		Mode  string `json:"mode"`
+		Event string `json:"event"`
+	}
+	if err := json.Unmarshal([]byte(lines[1]), &payload); err != nil {
+		t.Fatalf("json.Unmarshal returned error: %v", err)
+	}
+	if payload.Mode != "tcp" || payload.Event != "sent" {
+		t.Fatalf("payload = %#v, want tcp sent event", payload)
 	}
 }
 

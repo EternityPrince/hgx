@@ -77,6 +77,11 @@ func TestWriteTCPResultJSONOutput(t *testing.T) {
 	}
 
 	var payload struct {
+		Schema struct {
+			Name    string `json:"name"`
+			Version string `json:"version"`
+		} `json:"schema"`
+		Mode    string `json:"mode"`
 		Address string `json:"address"`
 		Sent    struct {
 			Encoding string `json:"encoding"`
@@ -104,6 +109,9 @@ func TestWriteTCPResultJSONOutput(t *testing.T) {
 
 	if payload.Address != "127.0.0.1:9000" {
 		t.Fatalf("Address = %q, want %q", payload.Address, "127.0.0.1:9000")
+	}
+	if payload.Schema.Name != jsonSchemaName || payload.Schema.Version != jsonSchemaVersion || payload.Mode != "tcp" {
+		t.Fatalf("schema envelope = %#v / %q, want %q %q tcp", payload.Schema, payload.Mode, jsonSchemaName, jsonSchemaVersion)
 	}
 	if payload.Sent.Encoding != "hex" || payload.Sent.Hex == "" || payload.Sent.Size != 4 {
 		t.Fatalf("Sent = %#v, want hex payload", payload.Sent)
@@ -141,6 +149,9 @@ func TestWriteTCPResultJSONOmitsTLSWithoutFlag(t *testing.T) {
 	if _, ok := payload["tls"]; ok {
 		t.Fatalf("JSON payload unexpectedly contains tls field: %s", out.String())
 	}
+	if got := string(payload["mode"]); got != `"tcp"` {
+		t.Fatalf("mode = %s, want %q", got, `"tcp"`)
+	}
 }
 
 func TestWriteTCPResultToFile(t *testing.T) {
@@ -166,6 +177,56 @@ func TestWriteTCPResultToFile(t *testing.T) {
 	}
 	if !strings.Contains(string(data), "Received (4 bytes)") {
 		t.Fatalf("file output = %q, want TCP response text", string(data))
+	}
+}
+
+func TestWriteTCPSessionStartAndEnd(t *testing.T) {
+	var out bytes.Buffer
+
+	err := WriteTCPSessionStart(&out, domain.TCPCommand{
+		Address:     "127.0.0.1:9000",
+		Interactive: true,
+		LineMode:    true,
+		KeepOpen:    true,
+		TLS: domain.TLSOptions{
+			ShowTLS: true,
+		},
+		Output: domain.OutputOptions{
+			Pretty:  true,
+			Verbose: true,
+		},
+	}, &domain.TLSInfo{
+		Version:     "TLS 1.3",
+		CipherSuite: "TLS_AES_128_GCM_SHA256",
+	})
+	if err != nil {
+		t.Fatalf("WriteTCPSessionStart returned error: %v", err)
+	}
+
+	err = WriteTCPSessionEnd(&out, sampleTCPResult(), domain.OutputOptions{
+		Pretty:  true,
+		Verbose: true,
+	})
+	if err != nil {
+		t.Fatalf("WriteTCPSessionEnd returned error: %v", err)
+	}
+
+	got := out.String()
+	for _, want := range []string{
+		"Session",
+		"Address 127.0.0.1:9000",
+		"Interactive true",
+		"LineMode true",
+		"KeepOpen true",
+		"TLS",
+		"Version TLS 1.3",
+		"Summary",
+		"BytesSent 4",
+		"BytesReceived 4",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("output %q does not contain %q", got, want)
+		}
 	}
 }
 

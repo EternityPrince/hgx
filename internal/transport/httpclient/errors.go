@@ -11,6 +11,10 @@ import (
 )
 
 func classifyExecutionError(err error) error {
+	if problem.KindOf(err) != "" {
+		return err
+	}
+
 	switch {
 	case isCertificateValidationError(err):
 		return problem.CertificateValidation("TLS certificate validation failed", err)
@@ -24,6 +28,9 @@ func classifyExecutionError(err error) error {
 }
 
 func classifyReadError(err error) error {
+	if problem.KindOf(err) != "" {
+		return err
+	}
 	if isTimeoutError(err) {
 		return problem.ReadTimeout("response read timed out", err)
 	}

@@ -7,10 +7,12 @@ type HTTPResult struct {
 	Status       string
 	Proto        string
 	Headers      []Header
+	Cookies      []Cookie
 	Body         []byte
 	Duration     time.Duration
 	FinalURL     string
 	TLS          *TLSInfo
+	Trace        *HTTPTrace
 	RequestDump  []byte
 	ResponseDump []byte
 }
@@ -38,4 +40,5 @@ type ListenEvent struct {
 	Payload       []byte
 	SentBytes     int
 	Response      []byte
+	TLS           *TLSInfo
 }

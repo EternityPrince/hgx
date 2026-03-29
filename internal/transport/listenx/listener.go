@@ -2,6 +2,7 @@ package listenx
 
 import (
 	"bytes"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -10,26 +11,33 @@ import (
 
 	"github.com/EternityPrince/hgx/internal/domain"
 	"github.com/EternityPrince/hgx/internal/input"
+	"github.com/EternityPrince/hgx/internal/tlsutil"
 )
 
 func Execute(cmd domain.ListenCommand, stdin io.Reader) (domain.ListenResult, error) {
-	return execute(cmd, stdin, nil)
+	return execute(cmd, stdin, nil, nil)
 }
 
-func execute(cmd domain.ListenCommand, stdin io.Reader, ready func(string)) (domain.ListenResult, error) {
+func ExecuteSession(cmd domain.ListenCommand, stdin io.Reader, onReady func(string) error, onEvent func(domain.ListenEvent) error) (domain.ListenResult, error) {
+	return execute(cmd, stdin, onReady, onEvent)
+}
+
+func execute(cmd domain.ListenCommand, stdin io.Reader, onReady func(string) error, onEvent func(domain.ListenEvent) error) (domain.ListenResult, error) {
 	response, err := input.ResolveBody(cmd.Response, stdin)
 	if err != nil {
 		return domain.ListenResult{}, err
 	}
 
-	listener, err := net.Listen("tcp", cmd.BindAddress)
+	listener, localAddr, err := openListener(cmd)
 	if err != nil {
 		return domain.ListenResult{}, fmt.Errorf("could not listen on %q: %w", cmd.BindAddress, err)
 	}
 	defer listener.Close()
 
-	if ready != nil {
-		ready(listener.Addr().String())
+	if onReady != nil {
+		if err := onReady(localAddr); err != nil {
+			return domain.ListenResult{}, err
+		}
 	}
 
 	start := time.Now()
@@ -42,17 +50,22 @@ func execute(cmd domain.ListenCommand, stdin io.Reader, ready func(string)) (dom
 			return domain.ListenResult{}, fmt.Errorf("could not accept connection: %w", err)
 		}
 
-		event, err := handleConnection(conn, i+1, cmd.ReadTimeout, response)
+		event, err := handleConnection(conn, i+1, cmd, response)
 		conn.Close()
 		if err != nil {
 			return domain.ListenResult{}, err
 		}
 
 		events = append(events, event)
+		if onEvent != nil {
+			if err := onEvent(event); err != nil {
+				return domain.ListenResult{}, err
+			}
+		}
 	}
 
 	return domain.ListenResult{
-		LocalAddress: listener.Addr().String(),
+		LocalAddress: localAddr,
 		Connections:  events,
 		Duration:     time.Since(start),
 	}, nil
@@ -65,7 +78,27 @@ func targetConnectionCount(cmd domain.ListenCommand) int {
 	return cmd.MaxConns
 }
 
-func handleConnection(conn net.Conn, index int, readTimeout time.Duration, response []byte) (domain.ListenEvent, error) {
+func openListener(cmd domain.ListenCommand) (net.Listener, string, error) {
+	rawListener, err := net.Listen("tcp", cmd.BindAddress)
+	if err != nil {
+		return nil, "", err
+	}
+
+	localAddr := rawListener.Addr().String()
+	if !cmd.TLS.Enabled {
+		return rawListener, localAddr, nil
+	}
+
+	tlsConfig, err := tlsutil.BuildServerConfig(cmd.TLS)
+	if err != nil {
+		rawListener.Close()
+		return nil, "", err
+	}
+
+	return tls.NewListener(rawListener, tlsConfig), localAddr, nil
+}
+
+func handleConnection(conn net.Conn, index int, cmd domain.ListenCommand, response []byte) (domain.ListenEvent, error) {
 	event := domain.ListenEvent{
 		Index:         index,
 		LocalAddress:  conn.LocalAddr().String(),
@@ -73,7 +106,13 @@ func handleConnection(conn net.Conn, index int, readTimeout time.Duration, respo
 		AcceptedAt:    time.Now(),
 	}
 
-	payload, err := readPayload(conn, readTimeout)
+	tlsInfo, err := prepareConnection(conn, cmd)
+	if err != nil {
+		return domain.ListenEvent{}, err
+	}
+	event.TLS = tlsInfo
+
+	payload, err := readPayload(conn, cmd.ReadTimeout)
 	if err != nil {
 		return domain.ListenEvent{}, err
 	}
@@ -92,6 +131,32 @@ func handleConnection(conn net.Conn, index int, readTimeout time.Duration, respo
 	event.SentBytes = written
 
 	return event, nil
+}
+
+func prepareConnection(conn net.Conn, cmd domain.ListenCommand) (*domain.TLSInfo, error) {
+	tlsConn, ok := conn.(*tls.Conn)
+	if !ok {
+		return nil, nil
+	}
+
+	if cmd.ReadTimeout > 0 {
+		if err := tlsConn.SetDeadline(time.Now().Add(cmd.ReadTimeout)); err != nil {
+			return nil, err
+		}
+	}
+
+	if err := tlsConn.Handshake(); err != nil {
+		return nil, classifyHandshakeError(err)
+	}
+
+	if cmd.ReadTimeout > 0 {
+		if err := tlsConn.SetDeadline(time.Time{}); err != nil {
+			return nil, err
+		}
+	}
+
+	state := tlsConn.ConnectionState()
+	return tlsutil.SummaryFromConnectionState(&state, ""), nil
 }
 
 func readPayload(conn net.Conn, timeout time.Duration) ([]byte, error) {

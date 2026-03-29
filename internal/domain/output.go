@@ -14,6 +14,8 @@ type OutputOptions struct {
 	Pretty       bool
 	Hex          bool
 	IncludeMeta  bool
+	Stream       bool
+	Trace        bool
 	DumpRequest  bool
 	DumpResponse bool
 }

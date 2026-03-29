@@ -11,12 +11,18 @@ import (
 	"time"
 
 	"github.com/EternityPrince/hgx/internal/domain"
+	"github.com/EternityPrince/hgx/internal/httpstate"
 	"github.com/EternityPrince/hgx/internal/input"
 	"github.com/EternityPrince/hgx/internal/problem"
 	"github.com/EternityPrince/hgx/internal/tlsutil"
 )
 
 func Execute(cmd domain.HTTPCommand, stdin io.Reader) (domain.HTTPResult, error) {
+	cmd, stateJar, stateSession, err := prepareHTTPState(cmd)
+	if err != nil {
+		return domain.HTTPResult{}, err
+	}
+
 	if cmd.BasicAuth != "" && cmd.BearerToken != "" {
 		return domain.HTTPResult{}, problem.Validation("basic and bearer auth cannot be used together")
 	}
@@ -26,14 +32,14 @@ func Execute(cmd domain.HTTPCommand, stdin io.Reader) (domain.HTTPResult, error)
 		return domain.HTTPResult{}, err
 	}
 
-	bodyBytes, err := input.ResolveBody(cmd.Body, stdin)
+	bodySpec, err := input.ResolveHTTPBody(cmd, stdin)
 	if err != nil {
 		return domain.HTTPResult{}, err
 	}
 
 	var bodyReader io.Reader
-	if len(bodyBytes) > 0 {
-		bodyReader = bytes.NewReader(bodyBytes)
+	if len(bodySpec.Bytes) > 0 {
+		bodyReader = bytes.NewReader(bodySpec.Bytes)
 	}
 
 	req, err := http.NewRequest(cmd.Method, finalURL.String(), bodyReader)
@@ -43,6 +49,9 @@ func Execute(cmd domain.HTTPCommand, stdin io.Reader) (domain.HTTPResult, error)
 
 	for _, h := range cmd.Headers {
 		req.Header.Add(h.Key, h.Value)
+	}
+	if bodySpec.ContentType != "" && req.Header.Get("Content-Type") == "" {
+		req.Header.Set("Content-Type", bodySpec.ContentType)
 	}
 
 	if cmd.BasicAuth != "" {
@@ -57,15 +66,12 @@ func Execute(cmd domain.HTTPCommand, stdin io.Reader) (domain.HTTPResult, error)
 		req.Header.Set("Authorization", "Bearer "+cmd.BearerToken)
 	}
 
-	var requestDump []byte
-	if cmd.Output.DumpRequest {
-		requestDump, err = dumpRequest(req, bodyBytes)
-		if err != nil {
-			return domain.HTTPResult{}, problem.RequestBuild("could not render HTTP request dump", err)
-		}
-	}
+	traceCapture := newTraceCapture(cmd.Output)
 
 	transport := http.DefaultTransport.(*http.Transport).Clone()
+	if traceCapture.needsRawResponseWire() {
+		transport.DisableCompression = true
+	}
 	if strings.EqualFold(finalURL.Scheme, "https") {
 		tlsConfig, err := tlsutil.BuildConfig(cmd.TLS, finalURL.Host)
 		if err != nil {
@@ -74,9 +80,21 @@ func Execute(cmd domain.HTTPCommand, stdin io.Reader) (domain.HTTPResult, error)
 		transport.TLSClientConfig = tlsConfig
 	}
 
+	var roundTripper http.RoundTripper = transport
+	if traceCapture.needsRoundTripper() {
+		roundTripper = &traceRoundTripper{
+			next:    transport,
+			capture: traceCapture,
+		}
+	}
+
 	client := &http.Client{
 		Timeout:   cmd.Timeout,
-		Transport: transport,
+		Transport: roundTripper,
+	}
+	if stateJar != nil {
+		stateJar.AddRequestCookies(finalURL, cmd.Cookies)
+		client.Jar = stateJar
 	}
 
 	if !cmd.FollowRedirects {
@@ -97,27 +115,25 @@ func Execute(cmd domain.HTTPCommand, stdin io.Reader) (domain.HTTPResult, error)
 		return domain.HTTPResult{}, classifyReadError(err)
 	}
 
-	headers := flattenHeaders(resp.Header)
-	var responseDump []byte
-	if cmd.Output.DumpResponse {
-		responseDump, err = dumpResponse(resp, respBody)
-		if err != nil {
-			return domain.HTTPResult{}, problem.RequestBuild("could not render HTTP response dump", err)
-		}
+	presentedBody, presentedHeaders, err := normalizeResponsePresentation(resp, respBody, traceCapture.needsRawResponseWire())
+	if err != nil {
+		return domain.HTTPResult{}, classifyReadError(err)
 	}
 
 	return domain.HTTPResult{
 		StatusCode:   resp.StatusCode,
 		Status:       resp.Status,
 		Proto:        resp.Proto,
-		Headers:      headers,
-		Body:         respBody,
+		Headers:      flattenHeaders(presentedHeaders),
+		Cookies:      resultCookies(resp, stateJar),
+		Body:         presentedBody,
 		Duration:     time.Since(start),
 		FinalURL:     resp.Request.URL.String(),
 		TLS:          tlsutil.SummaryFromConnectionState(resp.TLS, resp.Request.URL.Hostname()),
-		RequestDump:  requestDump,
-		ResponseDump: responseDump,
-	}, nil
+		Trace:        traceCapture.result(),
+		RequestDump:  traceCapture.finalRequestDump(),
+		ResponseDump: traceCapture.finalResponseDump(),
+	}, persistHTTPState(cmd, stateJar, stateSession)
 }
 
 func dumpRequest(req *http.Request, body []byte) ([]byte, error) {
@@ -166,5 +182,65 @@ func flattenHeaders(header http.Header) []domain.Header {
 		}
 	}
 
+	return result
+}
+
+func prepareHTTPState(cmd domain.HTTPCommand) (domain.HTTPCommand, *httpstate.Jar, *httpstate.Session, error) {
+	if cmd.CookieJarFile == "" && cmd.SessionFile == "" {
+		if len(cmd.Cookies) == 0 {
+			return cmd, nil, nil, nil
+		}
+		return cmd, httpstate.NewJar(), nil, nil
+	}
+
+	if cmd.CookieJarFile != "" {
+		jar, err := httpstate.LoadCookieJar(cmd.CookieJarFile)
+		if err != nil {
+			return domain.HTTPCommand{}, nil, nil, err
+		}
+		return cmd, jar, nil, nil
+	}
+
+	session, jar, err := httpstate.LoadSession(cmd.SessionFile)
+	if err != nil {
+		return domain.HTTPCommand{}, nil, nil, err
+	}
+	applied := httpstate.ApplySession(cmd, session)
+	return applied, jar, &session, nil
+}
+
+func persistHTTPState(cmd domain.HTTPCommand, jar *httpstate.Jar, session *httpstate.Session) error {
+	if cmd.CookieJarFile != "" {
+		return httpstate.SaveCookieJar(cmd.CookieJarFile, jar)
+	}
+	if cmd.SessionFile != "" && session != nil {
+		return httpstate.SaveSession(cmd.SessionFile, httpstate.Session{
+			BasicAuth:   cmd.BasicAuth,
+			BearerToken: cmd.BearerToken,
+		}, jar)
+	}
+	return nil
+}
+
+func resultCookies(resp *http.Response, jar *httpstate.Jar) []domain.Cookie {
+	if resp == nil {
+		return nil
+	}
+	if jar != nil {
+		return httpstate.EffectiveCookies(jar, resp.Request.URL)
+	}
+
+	result := make([]domain.Cookie, 0, len(resp.Cookies()))
+	for _, cookie := range resp.Cookies() {
+		result = append(result, domain.Cookie{
+			Name:     cookie.Name,
+			Value:    cookie.Value,
+			Domain:   cookie.Domain,
+			Path:     cookie.Path,
+			Expires:  cookie.Expires,
+			Secure:   cookie.Secure,
+			HTTPOnly: cookie.HttpOnly,
+		})
+	}
 	return result
 }

@@ -7,6 +7,8 @@ import (
 )
 
 type tcpJSONResult struct {
+	Schema   jsonSchemaInfo  `json:"schema"`
+	Mode     string          `json:"mode"`
 	Address  string          `json:"address"`
 	Sent     payloadJSON     `json:"sent"`
 	Received payloadJSON     `json:"received"`
@@ -22,6 +24,8 @@ type tcpJSONMeta struct {
 
 func formatTCPJSON(result domain.TCPResult, opts domain.OutputOptions, render tcpRenderOptions) ([]byte, error) {
 	payload := tcpJSONResult{
+		Schema:   schemaInfo(),
+		Mode:     "tcp",
 		Address:  result.Address,
 		Sent:     payloadForJSON(result.Sent, render.Hex),
 		Received: payloadForJSON(result.Received, render.Hex),

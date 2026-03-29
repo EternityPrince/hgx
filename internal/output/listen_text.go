@@ -26,17 +26,7 @@ func formatListenText(result domain.ListenResult, opts domain.OutputOptions, ren
 		if i > 0 || shouldShowMeta(opts) {
 			_, _ = fmt.Fprintln(&out)
 		}
-		writeSectionTitle(&out, style, fmt.Sprintf("Connection #%d", event.Index))
-		writeSectionLine(&out, style, "Accepted", event.AcceptedAt.Format("2006-01-02T15:04:05.000000000Z07:00"))
-		writeSectionLine(&out, style, "Local", event.LocalAddress)
-		writeSectionLine(&out, style, "Remote", event.RemoteAddress)
-		writeSectionLine(&out, style, "BytesReceived", event.ReceivedBytes)
-		writeSectionLine(&out, style, "BytesSent", event.SentBytes)
-		writePayloadSection(&out, style, "Received", event.Payload, render.Hex)
-		if event.SentBytes > 0 {
-			_, _ = fmt.Fprintln(&out)
-			writePayloadSection(&out, style, "Responded", event.Response, render.Hex)
-		}
+		writeListenEventText(&out, style, event, render)
 
 		if i < len(result.Connections)-1 {
 			_, _ = fmt.Fprintln(&out)
@@ -52,6 +42,26 @@ func totalListenReceivedBytes(result domain.ListenResult) int {
 		total += event.ReceivedBytes
 	}
 	return total
+}
+
+func writeListenEventText(out *bytes.Buffer, style styler, event domain.ListenEvent, render listenRenderOptions) {
+	writeSectionTitle(out, style, fmt.Sprintf("Connection #%d", event.Index))
+	writeSectionLine(out, style, "Accepted", event.AcceptedAt.Format("2006-01-02T15:04:05.000000000Z07:00"))
+	writeSectionLine(out, style, "Local", event.LocalAddress)
+	writeSectionLine(out, style, "Remote", event.RemoteAddress)
+	writeSectionLine(out, style, "BytesReceived", event.ReceivedBytes)
+	writeSectionLine(out, style, "BytesSent", event.SentBytes)
+	if render.ShowTLS && event.TLS != nil {
+		_, _ = fmt.Fprintln(out)
+		writeSectionTitle(out, style, "TLS")
+		writeTLSSummary(out, event.TLS, style)
+	}
+	_, _ = fmt.Fprintln(out)
+	writePayloadSection(out, style, "Received", event.Payload, render.Hex)
+	if event.SentBytes > 0 {
+		_, _ = fmt.Fprintln(out)
+		writePayloadSection(out, style, "Responded", event.Response, render.Hex)
+	}
 }
 
 func totalListenSentBytes(result domain.ListenResult) int {

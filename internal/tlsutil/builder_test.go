@@ -157,3 +157,84 @@ func TestBuildConfigCAAndCertErrorPaths(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateServerOptions(t *testing.T) {
+	tests := []struct {
+		name    string
+		opts    domain.TLSOptions
+		wantErr string
+	}{
+		{
+			name: "valid",
+			opts: domain.TLSOptions{
+				Enabled:  true,
+				CertFile: "server.pem",
+				KeyFile:  "server.key",
+			},
+		},
+		{
+			name: "insecure unsupported",
+			opts: domain.TLSOptions{
+				Enabled:  true,
+				Insecure: true,
+				CertFile: "server.pem",
+				KeyFile:  "server.key",
+			},
+			wantErr: "validation error: listen TLS does not support --insecure",
+		},
+		{
+			name: "server name unsupported",
+			opts: domain.TLSOptions{
+				Enabled:    true,
+				ServerName: "example.com",
+				CertFile:   "server.pem",
+				KeyFile:    "server.key",
+			},
+			wantErr: "validation error: listen TLS does not support --server-name",
+		},
+		{
+			name: "missing cert and key",
+			opts: domain.TLSOptions{
+				Enabled: true,
+			},
+			wantErr: "validation error: listen TLS requires --cert and --key",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := ValidateServerOptions(tt.opts)
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("ValidateServerOptions returned error: %v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("ValidateServerOptions succeeded, want error")
+			}
+			if err.Error() != tt.wantErr {
+				t.Fatalf("error = %q, want %q", err.Error(), tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestBuildServerConfigErrorPaths(t *testing.T) {
+	tmpDir := t.TempDir()
+
+	_, err := BuildServerConfig(domain.TLSOptions{
+		Enabled:  true,
+		CertFile: filepath.Join(tmpDir, "missing-cert.pem"),
+		KeyFile:  filepath.Join(tmpDir, "missing-key.pem"),
+	})
+	if err == nil {
+		t.Fatal("BuildServerConfig succeeded, want error")
+	}
+	if problem.KindOf(err) != problem.KindInput {
+		t.Fatalf("KindOf(err) = %q, want %q", problem.KindOf(err), problem.KindInput)
+	}
+	if !strings.Contains(err.Error(), "could not load server certificate") {
+		t.Fatalf("error = %q, want server certificate load failure", err.Error())
+	}
+}

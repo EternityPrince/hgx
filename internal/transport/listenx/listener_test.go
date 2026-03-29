@@ -23,9 +23,10 @@ func TestExecuteListenOnce(t *testing.T) {
 			MaxConns:    3,
 			ReadTimeout: time.Second,
 			Response:    domain.BodyInput{Kind: domain.BodyInputNone},
-		}, bytes.NewReader(nil), func(addr string) {
+		}, bytes.NewReader(nil), func(addr string) error {
 			ready <- addr
-		})
+			return nil
+		}, nil)
 		if err != nil {
 			errCh <- err
 			return
@@ -78,9 +79,10 @@ func TestExecuteListenMultipleConnectionsWithResponse(t *testing.T) {
 			MaxConns:    2,
 			ReadTimeout: time.Second,
 			Response:    domain.BodyInput{Kind: domain.BodyInputString, Value: "pong"},
-		}, bytes.NewReader(nil), func(addr string) {
+		}, bytes.NewReader(nil), func(addr string) error {
 			ready <- addr
-		})
+			return nil
+		}, nil)
 		if err != nil {
 			errCh <- err
 			return
@@ -127,9 +129,10 @@ func TestExecuteListenReadTimeoutEndsConnection(t *testing.T) {
 			MaxConns:    1,
 			ReadTimeout: 50 * time.Millisecond,
 			Response:    domain.BodyInput{Kind: domain.BodyInputString, Value: "ok"},
-		}, bytes.NewReader(nil), func(addr string) {
+		}, bytes.NewReader(nil), func(addr string) error {
 			ready <- addr
-		})
+			return nil
+		}, nil)
 		if err != nil {
 			errCh <- err
 			return
@@ -170,6 +173,55 @@ func TestExecuteListenReadTimeoutEndsConnection(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for listener result")
+	}
+}
+
+func TestExecuteListenSessionCallsEventCallback(t *testing.T) {
+	ready := make(chan string, 1)
+	errCh := make(chan error, 1)
+	eventsCh := make(chan domain.ListenEvent, 1)
+
+	go func() {
+		_, err := ExecuteSession(domain.ListenCommand{
+			BindAddress: "127.0.0.1:0",
+			Once:        true,
+			MaxConns:    1,
+			ReadTimeout: time.Second,
+			Response:    domain.BodyInput{Kind: domain.BodyInputNone},
+		}, bytes.NewReader(nil), func(addr string) error {
+			ready <- addr
+			return nil
+		}, func(event domain.ListenEvent) error {
+			eventsCh <- event
+			return nil
+		})
+		errCh <- err
+	}()
+
+	addr := <-ready
+	conn, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatalf("Dial returned error: %v", err)
+	}
+	_, _ = conn.Write([]byte("ping"))
+	_ = conn.Close()
+
+	select {
+	case event := <-eventsCh:
+		if string(event.Payload) != "ping" {
+			t.Fatalf("event payload = %q, want %q", string(event.Payload), "ping")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for callback event")
+	}
+
+	select {
+	case err := <-errCh:
+		if err != nil {
+			t.Fatalf("ExecuteSession returned error: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for ExecuteSession")
 	}
 }
 

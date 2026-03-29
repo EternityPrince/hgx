@@ -36,6 +36,17 @@ func formatHTTPText(result domain.HTTPResult, opts domain.OutputOptions, render 
 		writeTLSSummary(&out, result.TLS, style)
 	}
 
+	if len(result.Cookies) > 0 {
+		_, _ = fmt.Fprintln(&out)
+		writeSectionTitle(&out, style, "Cookies")
+		writeCookiesText(&out, style, result.Cookies)
+	}
+
+	if opts.Trace && result.Trace != nil {
+		_, _ = fmt.Fprintln(&out)
+		writeHTTPTraceText(&out, style, result.Trace)
+	}
+
 	_, _ = fmt.Fprintln(&out)
 	writeSectionTitle(&out, style, "Headers")
 	for _, h := range sortedHeaders(result.Headers) {
@@ -64,6 +75,81 @@ func formatHTTPText(result domain.HTTPResult, opts domain.OutputOptions, render 
 	}
 
 	return out.Bytes()
+}
+
+func writeCookiesText(out *bytes.Buffer, style styler, cookies []domain.Cookie) {
+	for _, cookie := range cookies {
+		line := cookie.Name + "=" + cookie.Value
+		var attrs []string
+		if cookie.Domain != "" {
+			attrs = append(attrs, "domain="+cookie.Domain)
+		}
+		if cookie.Path != "" {
+			attrs = append(attrs, "path="+cookie.Path)
+		}
+		if !cookie.Expires.IsZero() {
+			attrs = append(attrs, "expires="+cookie.Expires.Format("2006-01-02"))
+		}
+		if cookie.Secure {
+			attrs = append(attrs, "secure")
+		}
+		if cookie.HTTPOnly {
+			attrs = append(attrs, "httpOnly")
+		}
+		if len(attrs) > 0 {
+			line += " (" + strings.Join(attrs, ", ") + ")"
+		}
+		_, _ = fmt.Fprintln(out, line)
+	}
+}
+
+func writeHTTPTraceText(out *bytes.Buffer, style styler, trace *domain.HTTPTrace) {
+	writeSectionTitle(out, style, "Trace")
+	if trace.DNSDuration > 0 {
+		writeSectionLine(out, style, "DNS", trace.DNSDuration)
+	}
+	if trace.ConnectDuration > 0 {
+		writeSectionLine(out, style, "Connect", trace.ConnectDuration)
+	}
+	if trace.TLSHandshakeDuration > 0 {
+		writeSectionLine(out, style, "TLSHandshake", trace.TLSHandshakeDuration)
+	}
+
+	for i, hop := range trace.Hops {
+		_, _ = fmt.Fprintln(out)
+		writeSectionTitle(out, style, fmt.Sprintf("Hop #%d", i+1))
+		if hop.Method != "" {
+			writeSectionLine(out, style, "Method", hop.Method)
+		}
+		if hop.URL != "" {
+			writeSectionLine(out, style, "URL", hop.URL)
+		}
+		if hop.Status != "" {
+			writeSectionLine(out, style, "Status", hop.Status)
+		}
+		if hop.Duration > 0 {
+			writeSectionLine(out, style, "Duration", hop.Duration)
+		}
+		if hop.FirstByteDuration > 0 {
+			writeSectionLine(out, style, "FirstByte", hop.FirstByteDuration)
+		}
+		if hop.RemoteAddr != "" {
+			writeSectionLine(out, style, "RemoteAddr", hop.RemoteAddr)
+		}
+		writeSectionLine(out, style, "ReusedConn", hop.ReusedConn)
+		writeSectionLine(out, style, "WasIdleConn", hop.WasIdleConn)
+		if hop.IdleTime > 0 {
+			writeSectionLine(out, style, "IdleTime", hop.IdleTime)
+		}
+		if len(hop.Request) > 0 {
+			_, _ = fmt.Fprintln(out)
+			writeRawDumpSection(out, style, "Request", hop.Request)
+		}
+		if len(hop.Response) > 0 {
+			_, _ = fmt.Fprintln(out)
+			writeRawDumpSection(out, style, "Response", hop.Response)
+		}
+	}
 }
 
 func writeTLSSummary(out *bytes.Buffer, info *domain.TLSInfo, style styler) {

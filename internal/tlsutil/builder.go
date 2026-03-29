@@ -24,6 +24,27 @@ func ValidateOptions(opts domain.TLSOptions) error {
 	return nil
 }
 
+func ValidateServerOptions(opts domain.TLSOptions) error {
+	if _, _, err := resolveVersions(opts.MinVersion, opts.MaxVersion); err != nil {
+		return err
+	}
+
+	if opts.Insecure {
+		return problem.Validation("listen TLS does not support --insecure")
+	}
+	if strings.TrimSpace(opts.ServerName) != "" {
+		return problem.Validation("listen TLS does not support --server-name")
+	}
+	if (opts.CertFile == "") != (opts.KeyFile == "") {
+		return problem.Validation("server certificate and key must be provided together")
+	}
+	if opts.Enabled && (opts.CertFile == "" || opts.KeyFile == "") {
+		return problem.Validation("listen TLS requires --cert and --key")
+	}
+
+	return nil
+}
+
 func BuildConfig(opts domain.TLSOptions, targetHost string) (*tls.Config, error) {
 	minVersion, maxVersion, err := resolveVersions(opts.MinVersion, opts.MaxVersion)
 	if err != nil {
@@ -55,6 +76,39 @@ func BuildConfig(opts domain.TLSOptions, targetHost string) (*tls.Config, error)
 			return nil, problem.Input(fmt.Sprintf("could not load client certificate %q and key %q: %v", opts.CertFile, opts.KeyFile, err))
 		}
 		cfg.Certificates = []tls.Certificate{certificate}
+	}
+
+	return cfg, nil
+}
+
+func BuildServerConfig(opts domain.TLSOptions) (*tls.Config, error) {
+	if err := ValidateServerOptions(opts); err != nil {
+		return nil, err
+	}
+
+	minVersion, maxVersion, err := resolveVersions(opts.MinVersion, opts.MaxVersion)
+	if err != nil {
+		return nil, err
+	}
+
+	certificate, err := tls.LoadX509KeyPair(opts.CertFile, opts.KeyFile)
+	if err != nil {
+		return nil, problem.Input(fmt.Sprintf("could not load server certificate %q and key %q: %v", opts.CertFile, opts.KeyFile, err))
+	}
+
+	cfg := &tls.Config{
+		Certificates: []tls.Certificate{certificate},
+		MinVersion:   minVersion,
+		MaxVersion:   maxVersion,
+	}
+
+	if opts.CAFile != "" {
+		clientCAs, err := loadRootCAs(opts.CAFile)
+		if err != nil {
+			return nil, err
+		}
+		cfg.ClientCAs = clientCAs
+		cfg.ClientAuth = tls.RequireAndVerifyClientCert
 	}
 
 	return cfg, nil

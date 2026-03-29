@@ -17,8 +17,17 @@ func parseListen(args []string) (domain.Command, error) {
 	var response string
 	var responseFile string
 
+	var useTLS bool
+	var caFile string
+	var certFile string
+	var keyFile string
+	var showTLS bool
+	var tlsMin string
+	var tlsMax string
+
 	var outputPath string
 	var outputFormatRaw string
+	var stream bool
 	var hex bool
 	var verbose bool
 
@@ -28,8 +37,17 @@ func parseListen(args []string) (domain.Command, error) {
 	fs.StringVar(&response, "response", "", "Response string")
 	fs.StringVar(&responseFile, "response-file", "", "Response from file")
 
+	fs.BoolVar(&useTLS, "tls", false, "Use TLS")
+	fs.StringVar(&caFile, "ca-file", "", "Client CA file for mutual TLS")
+	fs.StringVar(&certFile, "cert", "", "Server certificate file")
+	fs.StringVar(&keyFile, "key", "", "Server key file")
+	fs.BoolVar(&showTLS, "show-tls", false, "Show TLS summary per connection")
+	fs.StringVar(&tlsMin, "tls-min", "", "Minimum TLS version")
+	fs.StringVar(&tlsMax, "tls-max", "", "Maximum TLS version")
+
 	fs.StringVar(&outputPath, "output", "", "Write output to file")
 	fs.StringVar(&outputFormatRaw, "output-format", "text", "Output format: text|json")
+	fs.BoolVar(&stream, "stream", false, "Stream long-running output as events")
 	fs.BoolVar(&hex, "hex", false, "Render payloads as hex")
 	fs.BoolVar(&verbose, "verbose", false, "Verbose output")
 
@@ -73,6 +91,15 @@ func parseListen(args []string) (domain.Command, error) {
 		MaxConns:    maxConns,
 		ReadTimeout: readTimeout,
 		Response:    body,
+		TLS: domain.TLSOptions{
+			Enabled:    useTLS,
+			CAFile:     caFile,
+			CertFile:   certFile,
+			KeyFile:    keyFile,
+			ShowTLS:    showTLS,
+			MinVersion: tlsMin,
+			MaxVersion: tlsMax,
+		},
 		Output: domain.OutputOptions{
 			Format:      outputFormat,
 			OutputFile:  outputPath,
@@ -80,6 +107,7 @@ func parseListen(args []string) (domain.Command, error) {
 			Hex:         hex,
 			Verbose:     verbose,
 			IncludeMeta: true,
+			Stream:      stream,
 		},
 	}, nil
 }

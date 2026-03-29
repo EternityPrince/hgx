@@ -35,6 +35,7 @@ func parseTCP(args []string) (domain.Command, error) {
 
 	var outputPath string
 	var outputFormatRaw string
+	var stream bool
 	var verbose bool
 	var hex bool
 
@@ -64,6 +65,7 @@ func parseTCP(args []string) (domain.Command, error) {
 
 	fs.StringVar(&outputPath, "output", "", "Write output to file")
 	fs.StringVar(&outputFormatRaw, "output-format", "text", "Output format: text|json")
+	fs.BoolVar(&stream, "stream", false, "Stream long-running output as events")
 	fs.BoolVar(&verbose, "verbose", false, "Verbose output")
 	fs.BoolVar(&hex, "hex", false, "Render payload and response as hex")
 
@@ -133,6 +135,7 @@ func parseTCP(args []string) (domain.Command, error) {
 			Pretty:      true,
 			Hex:         hex,
 			IncludeMeta: true,
+			Stream:      stream,
 		},
 	}, nil
 }

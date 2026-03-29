@@ -25,10 +25,55 @@ func TestCommandValidation(t *testing.T) {
 			},
 		},
 		{
+			name: "valid http cookie state command",
+			cmd: domain.HTTPCommand{
+				Method:          "GET",
+				URL:             "https://example.com",
+				Body:            domain.BodyInput{Kind: domain.BodyInputNone},
+				SessionFile:     "session.json",
+				Cookies:         []domain.Cookie{{Name: "session", Value: "abc123"}},
+				BearerToken:     "token",
+				FollowRedirects: true,
+			},
+		},
+		{
+			name: "valid http form command",
+			cmd: domain.HTTPCommand{
+				Method: "POST",
+				URL:    "https://example.com/form",
+				Body:   domain.BodyInput{Kind: domain.BodyInputNone},
+				Form: domain.HTTPForm{
+					Enabled: true,
+					Fields: []domain.HTTPFormField{
+						{Name: "name", Value: "hgx"},
+					},
+					Files: []domain.HTTPFormFile{
+						{Name: "upload", Path: "payload.txt"},
+					},
+				},
+			},
+		},
+		{
 			name: "valid tcp command",
 			cmd: domain.TCPCommand{
 				Address: "localhost:9000",
 				Input:   domain.BodyInput{Kind: domain.BodyInputString, Value: "ping"},
+			},
+		},
+		{
+			name: "valid tcp interactive command",
+			cmd: domain.TCPCommand{
+				Address:     "localhost:9000",
+				Interactive: true,
+				Input:       domain.BodyInput{Kind: domain.BodyInputNone},
+			},
+		},
+		{
+			name: "valid tcp line mode with stdin",
+			cmd: domain.TCPCommand{
+				Address:  "localhost:9000",
+				LineMode: true,
+				Input:    domain.BodyInput{Kind: domain.BodyInputStdin},
 			},
 		},
 		{
@@ -37,6 +82,21 @@ func TestCommandValidation(t *testing.T) {
 				BindAddress: ":8080",
 				MaxConns:    2,
 				Response:    domain.BodyInput{Kind: domain.BodyInputString, Value: "ok"},
+			},
+		},
+		{
+			name: "valid tls listen command",
+			cmd: domain.ListenCommand{
+				BindAddress: ":8443",
+				Once:        true,
+				MaxConns:    1,
+				Response:    domain.BodyInput{Kind: domain.BodyInputNone},
+				TLS: domain.TLSOptions{
+					Enabled:  true,
+					CertFile: "server.pem",
+					KeyFile:  "server.key",
+					ShowTLS:  true,
+				},
 			},
 		},
 		{
@@ -81,6 +141,44 @@ func TestCommandValidation(t *testing.T) {
 			wantKind: problem.KindValidation,
 		},
 		{
+			name: "http cookie jar and session conflict",
+			cmd: domain.HTTPCommand{
+				Method:        "GET",
+				URL:           "https://example.com",
+				Body:          domain.BodyInput{Kind: domain.BodyInputNone},
+				CookieJarFile: "jar.json",
+				SessionFile:   "session.json",
+			},
+			wantErr:  "validation error: http cookie jar and session cannot be used together",
+			wantKind: problem.KindValidation,
+		},
+		{
+			name: "http empty cookie name",
+			cmd: domain.HTTPCommand{
+				Method:  "GET",
+				URL:     "https://example.com",
+				Body:    domain.BodyInput{Kind: domain.BodyInputNone},
+				Cookies: []domain.Cookie{{Value: "abc123"}},
+			},
+			wantErr:  "validation error: http cookie name must not be empty",
+			wantKind: problem.KindValidation,
+		},
+		{
+			name: "http form files require form mode",
+			cmd: domain.HTTPCommand{
+				Method: "POST",
+				URL:    "https://example.com/form",
+				Body:   domain.BodyInput{Kind: domain.BodyInputNone},
+				Form: domain.HTTPForm{
+					Files: []domain.HTTPFormFile{
+						{Name: "upload", Path: "payload.txt"},
+					},
+				},
+			},
+			wantErr:  "validation error: http form fields/files require form mode",
+			wantKind: problem.KindValidation,
+		},
+		{
 			name: "tcp empty address",
 			cmd: domain.TCPCommand{
 				Input: domain.BodyInput{Kind: domain.BodyInputNone},
@@ -99,36 +197,6 @@ func TestCommandValidation(t *testing.T) {
 			wantKind: problem.KindValidation,
 		},
 		{
-			name: "tcp interactive not implemented",
-			cmd: domain.TCPCommand{
-				Address:     "localhost:9000",
-				Interactive: true,
-				Input:       domain.BodyInput{Kind: domain.BodyInputNone},
-			},
-			wantErr:  "not implemented: tcp interactive mode is not implemented yet",
-			wantKind: problem.KindNotImplemented,
-		},
-		{
-			name: "tcp line mode not implemented",
-			cmd: domain.TCPCommand{
-				Address:  "localhost:9000",
-				LineMode: true,
-				Input:    domain.BodyInput{Kind: domain.BodyInputNone},
-			},
-			wantErr:  "not implemented: tcp line mode is not implemented yet",
-			wantKind: problem.KindNotImplemented,
-		},
-		{
-			name: "tcp keep-open not implemented",
-			cmd: domain.TCPCommand{
-				Address:  "localhost:9000",
-				KeepOpen: true,
-				Input:    domain.BodyInput{Kind: domain.BodyInputNone},
-			},
-			wantErr:  "not implemented: tcp keep-open mode is not implemented yet",
-			wantKind: problem.KindNotImplemented,
-		},
-		{
 			name: "tcp tls options require tls flag",
 			cmd: domain.TCPCommand{
 				Address: "localhost:9000",
@@ -141,17 +209,25 @@ func TestCommandValidation(t *testing.T) {
 			wantKind: problem.KindValidation,
 		},
 		{
-			name: "tcp tls half-close not implemented",
+			name: "tcp line mode requires stdin or interactive",
+			cmd: domain.TCPCommand{
+				Address:  "localhost:9000",
+				LineMode: true,
+				Input:    domain.BodyInput{Kind: domain.BodyInputNone},
+			},
+			wantErr:  "validation error: tcp line mode requires --interactive or --stdin",
+			wantKind: problem.KindValidation,
+		},
+		{
+			name: "tcp keep-open conflicts with half-close",
 			cmd: domain.TCPCommand{
 				Address:   "localhost:9000",
 				HalfClose: true,
-				Input:     domain.BodyInput{Kind: domain.BodyInputNone},
-				TLS: domain.TLSOptions{
-					Enabled: true,
-				},
+				KeepOpen:  true,
+				Input:     domain.BodyInput{Kind: domain.BodyInputString, Value: "ping"},
 			},
-			wantErr:  "not implemented: tcp half-close is not implemented for TLS connections yet",
-			wantKind: problem.KindNotImplemented,
+			wantErr:  "validation error: tcp half-close cannot be combined with keep-open",
+			wantKind: problem.KindValidation,
 		},
 		{
 			name: "listen empty bind address",
@@ -180,6 +256,32 @@ func TestCommandValidation(t *testing.T) {
 				Response:    domain.BodyInput{Kind: domain.BodyInputStdin},
 			},
 			wantErr:  "validation error: listen response does not support stdin",
+			wantKind: problem.KindValidation,
+		},
+		{
+			name: "listen tls options require tls flag",
+			cmd: domain.ListenCommand{
+				BindAddress: ":8443",
+				MaxConns:    1,
+				Response:    domain.BodyInput{Kind: domain.BodyInputNone},
+				TLS: domain.TLSOptions{
+					ShowTLS: true,
+				},
+			},
+			wantErr:  "validation error: listen TLS options require --tls",
+			wantKind: problem.KindValidation,
+		},
+		{
+			name: "listen tls requires cert and key",
+			cmd: domain.ListenCommand{
+				BindAddress: ":8443",
+				MaxConns:    1,
+				Response:    domain.BodyInput{Kind: domain.BodyInputNone},
+				TLS: domain.TLSOptions{
+					Enabled: true,
+				},
+			},
+			wantErr:  "validation error: listen TLS requires --cert and --key",
 			wantKind: problem.KindValidation,
 		},
 	}

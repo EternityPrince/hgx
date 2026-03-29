@@ -18,7 +18,7 @@ func openOutputTarget(stdout io.Writer, outputFile string) (outputTarget, error)
 	if outputFile == "" {
 		return outputTarget{
 			writer:   stdout,
-			colorize: isTerminalWriter(stdout),
+			colorize: IsTerminalWriter(stdout),
 		}, nil
 	}
 
@@ -51,7 +51,7 @@ func closeOutputTarget(target outputTarget) error {
 	return nil
 }
 
-func isTerminalWriter(out io.Writer) bool {
+func IsTerminalWriter(out io.Writer) bool {
 	file, ok := out.(*os.File)
 	if !ok {
 		return false

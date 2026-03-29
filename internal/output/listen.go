@@ -9,11 +9,12 @@ import (
 )
 
 type listenRenderOptions struct {
+	ShowTLS  bool
 	Colorize bool
 	Hex      bool
 }
 
-func WriteListenResult(stdout io.Writer, result domain.ListenResult, opts domain.OutputOptions) (err error) {
+func WriteListenResult(stdout io.Writer, result domain.ListenResult, opts domain.OutputOptions, showTLS bool) (err error) {
 	target, err := openOutputTarget(stdout, opts.OutputFile)
 	if err != nil {
 		return err
@@ -27,6 +28,7 @@ func WriteListenResult(stdout io.Writer, result domain.ListenResult, opts domain
 	}()
 
 	payload, err := formatListenResult(result, opts, listenRenderOptions{
+		ShowTLS:  showTLS,
 		Colorize: target.colorize,
 		Hex:      opts.Hex,
 	})

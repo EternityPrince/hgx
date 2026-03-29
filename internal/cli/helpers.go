@@ -87,6 +87,32 @@ func parseQueryParams(values []string) ([]domain.QueryParam, error) {
 	return params, nil
 }
 
+func parseCookies(values []string) ([]domain.Cookie, error) {
+	cookies := make([]domain.Cookie, 0, len(values))
+
+	for _, raw := range values {
+		name, value, ok := strings.Cut(raw, "=")
+		if !ok {
+			return nil, fmt.Errorf("invalid cookie %q: expected name=value", raw)
+		}
+
+		name = strings.TrimSpace(name)
+		value = strings.TrimSpace(value)
+
+		if name == "" {
+			return nil, fmt.Errorf("invalid cookie %q: empty cookie name", raw)
+		}
+
+		cookies = append(cookies, domain.Cookie{
+			Name:  name,
+			Value: value,
+			Path:  "/",
+		})
+	}
+
+	return cookies, nil
+}
+
 func hasHeader(headers []domain.Header, want string) bool {
 	for _, h := range headers {
 		if strings.EqualFold(h.Key, want) {

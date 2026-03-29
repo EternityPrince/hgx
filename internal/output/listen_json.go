@@ -7,20 +7,23 @@ import (
 )
 
 type listenJSONResult struct {
+	Schema       jsonSchemaInfo    `json:"schema"`
+	Mode         string            `json:"mode"`
 	LocalAddress string            `json:"local_address"`
 	Connections  []listenJSONEvent `json:"connections"`
 	Meta         *listenJSONMeta   `json:"meta,omitempty"`
 }
 
 type listenJSONEvent struct {
-	Index         int         `json:"index"`
-	LocalAddress  string      `json:"local_address"`
-	RemoteAddress string      `json:"remote_address"`
-	AcceptedAt    string      `json:"accepted_at"`
-	ReceivedBytes int         `json:"received_bytes"`
-	Payload       payloadJSON `json:"payload"`
-	SentBytes     int         `json:"sent_bytes"`
-	Response      payloadJSON `json:"response"`
+	Index         int             `json:"index"`
+	LocalAddress  string          `json:"local_address"`
+	RemoteAddress string          `json:"remote_address"`
+	AcceptedAt    string          `json:"accepted_at"`
+	ReceivedBytes int             `json:"received_bytes"`
+	Payload       payloadJSON     `json:"payload"`
+	SentBytes     int             `json:"sent_bytes"`
+	Response      payloadJSON     `json:"response"`
+	TLS           *tlsJSONSummary `json:"tls,omitempty"`
 }
 
 type listenJSONMeta struct {
@@ -32,6 +35,8 @@ type listenJSONMeta struct {
 
 func formatListenJSON(result domain.ListenResult, opts domain.OutputOptions, render listenRenderOptions) ([]byte, error) {
 	payload := listenJSONResult{
+		Schema:       schemaInfo(),
+		Mode:         "listen",
 		LocalAddress: result.LocalAddress,
 		Connections:  make([]listenJSONEvent, 0, len(result.Connections)),
 		Meta:         jsonListenMeta(result, opts),
@@ -47,6 +52,7 @@ func formatListenJSON(result domain.ListenResult, opts domain.OutputOptions, ren
 			Payload:       payloadForJSON(event.Payload, render.Hex),
 			SentBytes:     event.SentBytes,
 			Response:      payloadForJSON(event.Response, render.Hex),
+			TLS:           jsonTLS(event.TLS, render.ShowTLS),
 		})
 	}
 

@@ -11,7 +11,11 @@ type HTTPCommand struct {
 	URL             string
 	Headers         []Header
 	QueryParams     []QueryParam
+	Cookies         []Cookie
+	CookieJarFile   string
+	SessionFile     string
 	Body            BodyInput
+	Form            HTTPForm
 	Timeout         time.Duration
 	FollowRedirects bool
 	BasicAuth       string
@@ -44,6 +48,7 @@ type ListenCommand struct {
 	MaxConns    int
 	ReadTimeout time.Duration
 	Response    BodyInput
+	TLS         TLSOptions
 	Output      OutputOptions
 }
 
@@ -57,6 +62,33 @@ type Header struct {
 type QueryParam struct {
 	Key   string
 	Value string
+}
+
+type Cookie struct {
+	Name     string
+	Value    string
+	Domain   string
+	Path     string
+	Expires  time.Time
+	Secure   bool
+	HTTPOnly bool
+	HostOnly bool
+}
+
+type HTTPForm struct {
+	Enabled bool
+	Fields  []HTTPFormField
+	Files   []HTTPFormFile
+}
+
+type HTTPFormField struct {
+	Name  string
+	Value string
+}
+
+type HTTPFormFile struct {
+	Name string
+	Path string
 }
 
 type BodyInput struct {
